@@ -2000,6 +2000,93 @@ const CONFIG = {
 </style>
 </head>
 <body>
+<script>
+/* ---------- 가이드 앱 이용 통계 (개인정보 없이 숫자만 · 관리자 화면에서 확인) ----------
+   손님 이름·연락처·IP·기기 정보는 보내지 않습니다. 어떤 화면·버튼이 몇 번 쓰였는지만 셉니다.
+   이 코드가 실패해도 가이드 앱 화면에는 영향이 없도록 모두 try로 감쌌습니다.
+   호스트 폰을 통계에서 빼는 법: 주소 끝에 ?notrack=1 을 붙여 한 번 열면 그 기기는 계속 빠집니다. */
+(function () {
+  var TRACK_URL = "https://stay-between-admin.vercel.app/api/track";
+  function currentLang() {
+    var l = (document.documentElement.lang || "ko").toLowerCase();
+    if (l.indexOf("zh-hant") === 0 || l === "zht") return "zht";
+    if (l.indexOf("zh") === 0) return "zh";
+    if (l.indexOf("ja") === 0) return "ja";
+    if (l.indexOf("en") === 0) return "en";
+    return "ko";
+  }
+  var trackQ = [], trackTimer = null, lastScreen = "";
+  try { if (new URLSearchParams(location.search).get("notrack")) localStorage.setItem("gc-notrack", "1"); } catch (e) {}
+  function kstDay() { return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); }
+  function trackOn() {
+    try { if (localStorage.getItem("gc-notrack")) return false; } catch (e) {}
+    return location.protocol.indexOf("http") === 0 && location.hostname !== "localhost" && location.hostname !== "127.0.0.1";
+  }
+  function track(k, v) {
+    try {
+      if (!trackOn()) return;
+      trackQ.push({ k: String(k).slice(0, 12), v: String(v == null ? "" : v).slice(0, 40) });
+      clearTimeout(trackTimer);
+      trackTimer = setTimeout(flushTrack, 2500); // 모아서 2.5초 뒤 한 번에 보냄
+    } catch (e) {}
+  }
+  function flushTrack() {
+    try {
+      if (!trackQ.length) return;
+      var body = JSON.stringify({ e: trackQ.splice(0, 20) });
+      if (navigator.sendBeacon) navigator.sendBeacon(TRACK_URL, new Blob([body], { type: "text/plain" }));
+      else fetch(TRACK_URL, { method: "POST", body: body, keepalive: true, mode: "no-cors" }).catch(function () {});
+    } catch (e) {}
+  }
+  window.addEventListener("pagehide", flushTrack);
+  /* 같은 값은 하루에 기기당 1번만 센다 (본 화면, 가게, 시간대) */
+  function trackDay(k, v) {
+    try {
+      var d = kstDay(), key = k + ":" + v;
+      var raw = JSON.parse(localStorage.getItem("gc-tday") || "{}");
+      var seen = raw.d === d ? raw : { d: d, s: [] };
+      if (seen.s.indexOf(key) !== -1) return;
+      seen.s.push(key);
+      if (seen.s.length > 300) seen.s = seen.s.slice(-300);
+      localStorage.setItem("gc-tday", JSON.stringify(seen));
+    } catch (e) {}
+    track(k, v);
+  }
+  function trackScreen(id) { try { if (id && id !== lastScreen) { lastScreen = id; trackDay("screen", id); } } catch (e) {} }
+  function trackHour() { try { trackDay("hour", String(new Date(Date.now() + 9 * 3600e3).getUTCHours())); } catch (e) {} }
+  function standalone() { try { return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true; } catch (e) { return false; } }
+  /* 방문: 기기당 하루 1번 */
+  function trackVisit() {
+    try { var d = kstDay(); if (localStorage.getItem("gc-vday") === d) return; localStorage.setItem("gc-vday", d); } catch (e) {}
+    track("visit", currentLang());
+    if (standalone()) track("act", "pwa_open"); // 홈 화면 앱으로 연 경우
+  }
+  /* 검색어 (결과가 없으면 nohit 으로 따로 셈 → 가이드에 없는 내용을 알 수 있음) */
+  function trackSearch(input, noResult) {
+    try {
+      clearTimeout(input._tt);
+      input._tt = setTimeout(function () {
+        var q = input.value.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 30);
+        if (q.length < 2) return;
+        track(noResult ? "nohit" : "search", q);
+      }, 1600);
+    } catch (e) {}
+  }
+  /* 버튼 클릭: data-track 이 붙은 것, 가게 지도 버튼(data-tplace) */
+  document.addEventListener("click", function (e) {
+    try {
+      if (!e.target.closest) return;
+      var tk = e.target.closest("[data-track]"); if (tk) track("act", tk.getAttribute("data-track"));
+      var pl = e.target.closest("[data-tplace]"); if (pl && pl.getAttribute("data-tplace")) trackDay("place", pl.getAttribute("data-tplace"));
+      var telA = e.target.closest('a[href^="tel:"]'); if (telA && !telA.hasAttribute("data-track")) track("act", "tel");
+    } catch (err) {}
+  }, true);
+  window.trackScreen = trackScreen;
+  window.trackSearch = trackSearch;
+  /* 앱이 열릴 때 (언어가 정해진 뒤에 셈) */
+  document.addEventListener("DOMContentLoaded", function () { trackVisit(); trackHour(); });
+})();
+</script>
 <div id="app" class="wrap"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <nav id="tabbar" class="tabbar"></nav>
@@ -2158,7 +2245,7 @@ const CONFIG = {
       b.title = l.label;
       if (FLAGS[l.flag]) b.innerHTML = '<svg viewBox="0 0 30 20" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' + FLAGS[l.flag] + "</svg>";
       else b.textContent = l.label;
-      b.setAttribute("lang", l.code);
+      b.setAttribute("lang", l.code); b.setAttribute("data-track", "lang_" + l.code);
       b.setAttribute("aria-pressed", l.code === LANG ? "true" : "false");
       b.addEventListener("click", function () { if (l.code !== LANG) setLang(l.code); });
     });
@@ -2472,8 +2559,8 @@ const CONFIG = {
         }
         if (it.map || it.phone) {
           var btns = add(body, el("div", "place-btns" + (it.map && it.phone ? " two" : "")));
-          if (it.map) add(btns, linkButton(T.placeMap, "https://map.naver.com/p/search/" + encodeURIComponent(it.map), it.photo ? "btn-primary" : "btn-line"));
-          if (it.phone) add(btns, linkButton(T.placeCall, "tel:" + String(it.phone).replace(/[^0-9+]/g, ""), "btn-line"));
+          if (it.map) var pmb = add(btns, linkButton(T.placeMap, "https://map.naver.com/p/search/" + encodeURIComponent(it.map), it.photo ? "btn-primary" : "btn-line")); pmb.setAttribute("data-track", "place_map"); pmb.setAttribute("data-tplace", String(it.name || "").slice(0, 30));
+          if (it.phone) add(btns, linkButton(T.placeCall, "tel:" + String(it.phone).replace(/[^0-9+]/g, ""), "btn-line")).setAttribute("data-track", "place_call");
         }
       });
       return wrap;
@@ -2542,7 +2629,7 @@ const CONFIG = {
           add(cu, el("span", "", it.caution));
         }
         if (it.url) {
-          var a = add(c, linkButton("에어비앤비에서 보기", it.url, "btn-primary tour-btn"));
+          var a = add(c, linkButton("에어비앤비에서 보기", it.url, "btn-primary tour-btn")); a.setAttribute("data-track", "tour_airbnb");
           a.target = "_blank";
           a.rel = "noopener";
         }
@@ -2665,7 +2752,7 @@ const CONFIG = {
         add(row, el("div", "call-title", it.number + "  " + tr(it.label)));
         if (it.note) add(row, el("div", "call-note", it.note));
         var label = tr(T.callButton || "{number}").replace("{number}", it.number);
-        add(row, linkButton(label, "tel:" + String(it.number).replace(/[^0-9+]/g, ""), "btn-line"));
+        add(row, linkButton(label, "tel:" + String(it.number).replace(/[^0-9+]/g, ""), "btn-line")).setAttribute("data-track", "call_" + String(it.number).replace(/[^0-9]/g, "").slice(0, 15));
       });
       return c;
     },
@@ -2688,11 +2775,11 @@ const CONFIG = {
       add(c, el("div", "card-value", C.address));
       if (C.addressNote) add(c, el("p", "card-text", C.addressNote));
       var stack = add(c, el("div", "btn-stack"));
-      add(stack, copyButton(T.copyAddress, C.address, "btn-primary"));
+      add(stack, copyButton(T.copyAddress, C.address, "btn-primary")).setAttribute("data-track", "copy_address");
       var maps = add(stack, el("div", "map-row"));
       (C.maps || []).forEach(function (m) {
         var url = mapUrl(m.type, C.mapAddress || C.address);
-        if (url) add(maps, linkButton(m.label, url, "btn-line"));
+        if (url) add(maps, linkButton(m.label, url, "btn-line")).setAttribute("data-track", "map_" + String(m.type || "etc").toLowerCase().replace(/[^a-z0-9_]/g, ""));
       });
       return c;
     },
@@ -2704,7 +2791,7 @@ const CONFIG = {
       var pwCard = add(box, card(T.wifiPasswordLabel));
       add(pwCard, el("div", "card-value", C.wifiPassword));
       var stack = add(pwCard, el("div", "btn-stack"));
-      add(stack, copyButton(T.copyPassword, C.wifiPassword, "btn-primary"));
+      add(stack, copyButton(T.copyPassword, C.wifiPassword, "btn-primary")).setAttribute("data-track", "copy_wifi");
       if (C.wifiQrGuide) {
         var qrCard = add(box, card(T.wifiQrLabel));
         add(qrCard, el("p", "card-text", C.wifiQrGuide));
@@ -2752,12 +2839,12 @@ const CONFIG = {
       var c1 = add(box, card(T.uberToStayLabel));
       if (T.uberToStayNote) add(c1, el("p", "card-text", T.uberToStayNote));
       var s1 = add(c1, el("div", "btn-stack"));
-      add(s1, uberButton(T.uberToStayButton, base + "pickup=my_location&" + place("dropoff")));
+      add(s1, uberButton(T.uberToStayButton, base + "pickup=my_location&" + place("dropoff"))).setAttribute("data-track", "uber_to_stay");
 
       var c2 = add(box, card(T.uberFromStayLabel));
       if (T.uberFromStayNote) add(c2, el("p", "card-text", T.uberFromStayNote));
       var s2 = add(c2, el("div", "btn-stack"));
-      add(s2, uberButton(T.uberFromStayButton, base + place("pickup")));
+      add(s2, uberButton(T.uberFromStayButton, base + place("pickup"))).setAttribute("data-track", "uber_from_stay");
 
       add(box, blockMakers.steps({ heading: T.uberHelpTitle, fold: true, items: [
         { title: "우버에서 \"어디로 가시나요?\" 칸 누르기" },
@@ -2773,7 +2860,7 @@ const CONFIG = {
       add(c, el("div", "card-value", C.hostName));
       if (C.contactGuide) add(c, el("p", "card-text", C.contactGuide));
       var stack = add(c, el("div", "btn-stack"));
-      add(stack, linkButton(T.contactButton, C.contactUrl, "btn-primary"));
+      add(stack, linkButton(T.contactButton, C.contactUrl, "btn-primary")).setAttribute("data-track", "contact_host");
       if (T.contactNote) add(c, el("p", "card-note", T.contactNote));
       return c;
     }
@@ -2883,10 +2970,10 @@ const CONFIG = {
       return q;
     }
     var qw = quickItem("button", T.quickWifi, T.quickWifiSub, "wifi");
-    qw.type = "button";
+    qw.type = "button"; qw.setAttribute("data-track", "home_wifi");
     qw.addEventListener("click", function () { copyText(String(C.wifiPassword)); });
     if (findScreen("taxi")) quickItem("a", T.quickTaxi, T.quickTaxiSub, "car").href = "#taxi";
-    quickItem("a", T.quickContact, T.quickContactSub, "chat").href = C.contactUrl;
+    var qc = quickItem("a", T.quickContact, T.quickContactSub, "chat"); qc.href = C.contactUrl; qc.setAttribute("data-track", "home_contact");
 
     /* 서울 인기 체험 큰 카드 */
     var TB = C.toursBanner || {};
@@ -3139,9 +3226,10 @@ const CONFIG = {
       chipsWrap.style.display = q ? "none" : "";
       if (!q) return;
       var res = runSearch(q);
+      try { if (window.trackSearch) window.trackSearch(input, !res.length); } catch (e) {}
       if (!res.length) {
         info.textContent = tr(T.searchNone);
-        var c = add(list, linkButton(T.quickContact, C.contactUrl, "btn-line"));
+        var c = add(list, linkButton(T.quickContact, C.contactUrl, "btn-line")); c.setAttribute("data-track", "search_contact");
         c.classList.add("search-contact");
         return;
       }
@@ -3320,6 +3408,7 @@ const CONFIG = {
     if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
     if (s) renderScreen(s); else if (parts[0] === "search" && SEARCH.show !== false) renderSearch(); else renderHome();
     drawTabbar(s ? s.id : parts[0] === "search" ? "search" : "home");
+    try { if (window.trackScreen) window.trackScreen(s ? s.id : parts[0] === "search" ? "search" : "home"); } catch (e) {}
     window.scrollTo(0, keepScroll === true ? y0 : 0);
     if (keepScroll !== true && s && parts[1]) {
       var target = app.querySelector('[data-place="' + parts[1] + '"]');
