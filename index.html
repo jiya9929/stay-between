@@ -2559,7 +2559,7 @@ const CONFIG = {
         }
         if (it.map || it.phone) {
           var btns = add(body, el("div", "place-btns" + (it.map && it.phone ? " two" : "")));
-          if (it.map) var pmb = add(btns, linkButton(T.placeMap, "https://map.naver.com/p/search/" + encodeURIComponent(it.map), it.photo ? "btn-primary" : "btn-line")); pmb.setAttribute("data-track", "place_map"); pmb.setAttribute("data-tplace", String(it.name || "").slice(0, 30));
+          if (it.map) { var pmb = add(btns, linkButton(T.placeMap, "https://map.naver.com/p/search/" + encodeURIComponent(it.map), it.photo ? "btn-primary" : "btn-line")); pmb.setAttribute("data-track", "place_map"); pmb.setAttribute("data-tplace", String(it.name || "").slice(0, 30)); }
           if (it.phone) add(btns, linkButton(T.placeCall, "tel:" + String(it.phone).replace(/[^0-9+]/g, ""), "btn-line")).setAttribute("data-track", "place_call");
         }
       });
